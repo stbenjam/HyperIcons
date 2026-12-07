@@ -5,9 +5,9 @@ pack) into a HyperOS/MIUI `.mtz` theme and applies its icons.
 
 ## Why
 
-Applying an icon pack on HyperOS today means two extra apps: **Peafowl** to
-build the theme, **MTZ Tester** to apply it. HyperIcons collapses that into a
-single step — pick icons, tap **Apply**, done.
+HyperIcons combines icon selection, theme generation, and icon application in
+one app. On supported HyperOS 4 devices, applying icons requires a one-time ADB
+setup and briefly turning the screen off after tapping **Apply**.
 
 ## How it works
 
@@ -30,7 +30,7 @@ single step — pick icons, tap **Apply**, done.
 JDK 17 or 21, Gradle 8.9, and the Android SDK with platform 34.
 
 ```bash
-# one-time: generate the gradle wrapper (needs a system gradle 8.x)
+# one-time: generate the gradle wrapper (needs Gradle 8.9)
 gradle wrapper --gradle-version 8.9
 
 # build + install debug
@@ -42,24 +42,45 @@ Or open the project in Android Studio and hit Run.
 ## Install + run
 
 1. Install an icon pack on the device (Arcticons from F-Droid or Play).
-2. `adb install -r app/build/outputs/apk/debug/app-debug.apk`
-3. Launch **HyperIcons**, tap **Pick** for any app marked *unmatched*, then tap
+2. `adb install -r app/build/outputs/apk/debug/HyperIcons.apk`
+3. On HyperOS 4, complete the one-time setup below before applying icons.
+4. Launch **HyperIcons**, tap **Pick** for any app marked *unmatched*, then tap
    **Apply**.
 
 ## HyperOS 4 setup
 
 Themes 3.4.1.25-global removed the legacy apply activity. HyperIcons has an
-experimental alternative using Xiaomi's existing AOD renderer. It requires an
-enabled **Always-on display** and this one-time permission from a computer:
+experimental alternative using Xiaomi's existing always-on-display (AOD)
+renderer. Installing the APK alone is not enough to use this route.
+
+### One-time setup
+
+1. Install HyperIcons on the phone.
+2. On the phone, enable **Developer options**, then **USB debugging**. Menu
+   locations vary by device; see the [Android setup instructions](https://developer.android.com/tools/adb#Enabling).
+3. Install [Android SDK Platform Tools](https://developer.android.com/tools/releases/platform-tools)
+   on a computer to get `adb`, then connect the phone by USB. Unlock the phone
+   and accept the debugging authorization prompt for that computer.
+4. Run the following command on the computer to grant HyperIcons permission to
+   temporarily change the AOD settings:
 
 ```bash
 adb shell pm grant de.bitbin.iconpacker android.permission.WRITE_SECURE_SETTINGS
 ```
 
+After the grant succeeds, you can disconnect the computer and turn **USB
+debugging off**. HyperIcons uses the granted permission directly; an active ADB
+connection is not needed for subsequent applies. If you uninstall and reinstall
+HyperIcons, grant the permission again.
+
+### Apply and restore
+
+Enable **Always-on display** in the phone's Settings before applying icons.
 Tap **Apply**, turn the screen off for about five seconds, then unlock and return
 to HyperIcons. Success is reported only after the active icon archive matches
-the prepared archive. No root, replacement Themes APK, or launcher data reset is
-required. The renderer restores the previous AOD settings after its transaction.
+the prepared archive. No root, bootloader unlock, replacement Themes APK, or
+launcher data reset is required. The renderer restores the previous AOD settings
+after its transaction.
 
 This path saves the current archive before changing anything, preserves existing
 icons that the selected pack does not cover, verifies the staged bytes, and
@@ -70,11 +91,16 @@ If an apply has not completed within two minutes, reopening HyperIcons cancels
 it and reports the result.
 Skipped apps also keep their currently applied icons.
 
-Device validation targets Xiaomi 17 Ultra, OS4.0.3.0.XPAMIXM, Android 17, Themes
-3.4.1.25-global, and AOD 22455101. Other firmware versions can change this private
-renderer interface. The app leaves the existing icons in place if staging or
-integrity checks fail. The ordinary Themes store apply path and its rights
-checks are not used by this route.
+### Compatibility
+
+This route has only been verified on **Xiaomi 17 Ultra, OS4.0.3.0.XPAMIXM,
+Android 17, Themes 3.4.1.25-global, and AOD 22455101**. It is not yet verified on
+every HyperOS 4 phone. Other devices need a compatible Xiaomi AOD renderer, and
+firmware updates can change this private interface.
+
+The app leaves the existing icons in place if staging or integrity checks fail.
+The ordinary Themes store apply path and its rights checks are not used by this
+route.
 
 On-device checks verified a test app changing from its original icon to a themed
 icon and back, exact restoration of the original archive, cancellation, and
