@@ -4,6 +4,8 @@
 
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS"
+        tools:ignore="ProtectedPermissions" />
 
     <queries>
         <intent>
@@ -36,6 +38,7 @@
             <action android:name="net.oneplus.launcher.icons.ACTION_PICK_ICON" />
         </intent>
         <package android:name="com.android.thememanager" />
+        <package android:name="com.miui.aod" />
     </queries>
 
     <application

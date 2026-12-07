@@ -18,6 +18,7 @@ import de.bitbin.iconpacker.iconpack.InstalledIconPack
 import de.bitbin.iconpacker.mtz.MtzBuilder
 import de.bitbin.iconpacker.picker.IconBitmapStore
 import de.bitbin.iconpacker.theme.ApplyResult
+import de.bitbin.iconpacker.theme.AodThemeApplier
 import de.bitbin.iconpacker.theme.ThemeApplier
 import de.bitbin.iconpacker.theme.WallpaperLauncher
 import kotlinx.coroutines.Dispatchers
@@ -50,6 +51,9 @@ data class UiState(
     val noPacksInstalled: Boolean = false,
     val rows: List<AppRow> = emptyList(),
     val statusMessage: String? = null,
+    val applying: Boolean = false,
+    val pendingApply: Boolean = false,
+    val canRestoreIcons: Boolean = false,
 )
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
@@ -131,6 +135,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 iconPack = pack,
                 rows = rows,
             )
+            refreshApplyStatus()
         }
     }
 
@@ -203,22 +208,56 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun applyTheme(launchContext: android.content.Context) {
+        if (_state.value.applying || _state.value.pendingApply) return
         val pack = _state.value.selectedPack ?: return
         viewModelScope.launch {
             val ctx = getApplication<Application>()
-            _state.value = _state.value.copy(statusMessage = "Building theme…")
-            val assignments = dao.getAll().filter { it.iconPackPackage == pack }
-            val mtzDir = File(ctx.cacheDir, "mtz").apply { mkdirs() }
-            val out = File(mtzDir, "icons_${System.currentTimeMillis()}.mtz")
-            withContext(Dispatchers.IO) {
-                MtzBuilder(ctx, pack).build(assignments, out)
+            _state.value = _state.value.copy(applying = true, statusMessage = "Building theme…")
+            val msg = try {
+                val assignments = dao.getAll().filter { it.iconPackPackage == pack }
+                val result = withContext(Dispatchers.IO) {
+                    val out = File(File(ctx.cacheDir, "mtz").apply { mkdirs() }, "icons_${System.currentTimeMillis()}.mtz")
+                    MtzBuilder(ctx, pack).build(assignments, out)
+                    ThemeApplier.apply(launchContext, out)
+                }
+                when (result) {
+                    is ApplyResult.Launched -> "Opened via ${result.via}"
+                    is ApplyResult.Ready -> result.message
+                    is ApplyResult.NoHandler -> "This phone has no supported apply route. Theme saved to ${result.exportedTo.absolutePath}"
+                }
+            } catch (error: Exception) {
+                error.message ?: "Could not prepare icons"
             }
-            val result = ThemeApplier.apply(launchContext, out)
-            val msg = when (result) {
-                is ApplyResult.Launched -> "Opened via ${result.via}"
-                is ApplyResult.NoHandler -> "No handler. Saved to ${result.exportedTo.absolutePath}"
+            _state.value = _state.value.copy(applying = false, statusMessage = msg,
+                pendingApply = AodThemeApplier.hasPending(ctx), canRestoreIcons = AodThemeApplier.canRestore(ctx))
+        }
+    }
+
+    fun refreshApplyStatus() {
+        if (_state.value.applying) return
+        viewModelScope.launch {
+            val ctx = getApplication<Application>()
+            val message = withContext(Dispatchers.IO) {
+                runCatching { AodThemeApplier.checkResult(ctx) }.getOrElse { it.message }
             }
-            _state.value = _state.value.copy(statusMessage = msg)
+            _state.value = _state.value.copy(statusMessage = message ?: _state.value.statusMessage,
+                pendingApply = AodThemeApplier.hasPending(ctx), canRestoreIcons = AodThemeApplier.canRestore(ctx))
+        }
+    }
+
+    fun restoreIcons() = iconOperation { AodThemeApplier.restore(it) }
+    fun cancelApply() = iconOperation { AodThemeApplier.cancel(it) }
+
+    private fun iconOperation(operation: (Application) -> String) {
+        if (_state.value.applying) return
+        _state.value = _state.value.copy(applying = true)
+        viewModelScope.launch {
+            val ctx = getApplication<Application>()
+            val message = withContext(Dispatchers.IO) {
+                runCatching { operation(ctx) }.getOrElse { it.message ?: "Icon operation failed" }
+            }
+            _state.value = _state.value.copy(applying = false, statusMessage = message,
+                pendingApply = AodThemeApplier.hasPending(ctx), canRestoreIcons = AodThemeApplier.canRestore(ctx))
         }
     }
 

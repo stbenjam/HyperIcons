@@ -8,11 +8,11 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
-import androidx.core.content.FileProvider
 import java.io.File
 
 sealed class ApplyResult {
     data class Launched(val via: String) : ApplyResult()
+    data class Ready(val message: String) : ApplyResult()
     data class NoHandler(val exportedTo: File) : ApplyResult()
 }
 
@@ -47,25 +47,11 @@ object ThemeApplier {
             }
         }
 
-        // Fallback: chooser via FileProvider URI. MTZ Tester picks this up.
-        val uri = FileProvider.getUriForFile(
-            context,
-            "${context.packageName}.fileprovider",
-            mtz,
-        )
-        val viewIntent = Intent(Intent.ACTION_VIEW).apply {
-            setData(uri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        if (context.packageManager.resolveActivity(viewIntent, 0) != null) {
-            context.startActivity(
-                Intent.createChooser(viewIntent, "Apply theme")
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            )
-            return ApplyResult.Launched("chooser")
+        if (AodThemeApplier.available(context)) {
+            return ApplyResult.Ready(AodThemeApplier.prepare(context, mtz))
         }
 
-        return ApplyResult.NoHandler(saveToDownloads(context, mtz))
+        return ApplyResult.NoHandler(published)
     }
 
     /**

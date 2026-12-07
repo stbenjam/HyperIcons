@@ -45,6 +45,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -58,9 +59,12 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import de.bitbin.iconpacker.iconpack.ComponentKey
 import de.bitbin.iconpacker.picker.IconPickerContract
 import de.bitbin.iconpacker.picker.PickerResult
@@ -72,6 +76,14 @@ fun AppListScreen(vm: MainViewModel = viewModel()) {
     var pendingPick by remember { mutableStateOf<ComponentKey?>(null) }
 
     val ctx = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, vm) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) vm.refreshApplyStatus()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     val currentPack = rememberUpdatedState(state.selectedPack ?: "")
     val pickerLauncher = rememberLauncherForActivityResult(
         contract = remember { IconPickerContract { currentPack.value } }
@@ -110,6 +122,16 @@ fun AppListScreen(vm: MainViewModel = viewModel()) {
                     }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                         DropdownMenuItem(
+                            text = { Text("Restore previous icons") },
+                            enabled = state.canRestoreIcons && !state.applying && !state.pendingApply,
+                            onClick = { menuOpen = false; vm.restoreIcons() },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Cancel pending apply") },
+                            enabled = state.pendingApply && !state.applying,
+                            onClick = { menuOpen = false; vm.cancelApply() },
+                        )
+                        DropdownMenuItem(
                             text = { Text("Export .mtz to Downloads") },
                             onClick = { menuOpen = false; vm.exportTheme() },
                         )
@@ -136,7 +158,7 @@ fun AppListScreen(vm: MainViewModel = viewModel()) {
                     onClick = { vm.openWallpaperPicker(ctx) },
                 )
                 ExtendedFloatingActionButton(
-                    text = { Text("Apply") },
+                    text = { Text(if (state.applying) "Preparing…" else if (state.pendingApply) "Ready" else "Apply") },
                     icon = { Icon(Icons.Default.Check, contentDescription = null) },
                     onClick = { vm.applyTheme(ctx) },
                 )
@@ -163,6 +185,11 @@ fun AppListScreen(vm: MainViewModel = viewModel()) {
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
                     )
+                }
+                if (state.pendingApply) {
+                    TextButton(onClick = { vm.cancelApply() }, enabled = !state.applying) {
+                        Text("Cancel pending apply")
+                    }
                 }
                 Spacer(Modifier.height(8.dp))
             }
