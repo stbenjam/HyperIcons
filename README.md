@@ -93,10 +93,27 @@ Skipped apps also keep their currently applied icons.
 
 ### Compatibility
 
-This route has only been verified on **Xiaomi 17 Ultra, OS4.0.3.0.XPAMIXM,
-Android 17, Themes 3.4.1.25-global, and AOD 22455101**. It is not yet verified on
-every HyperOS 4 phone. Other devices need a compatible Xiaomi AOD renderer, and
-firmware updates can change this private interface.
+This route has been verified on **Xiaomi 17 Ultra, Android 17** on two builds:
+
+| HyperOS Global | Themes | AOD | |
+| --- | --- | --- | --- |
+| `OS4.0.3.0.XPAMIXM` | `3.4.1.25-global` | `22455101` | original route |
+| `OS4.0.6.0.XPAMIXM` | `3.4.1.34-global` | `22461101` | updated route (see below) |
+
+AOD 22461101 added a reflection deny-list to Xiaomi's MAML engine
+(`ActionCommand.isReflectionClassDenied`): `java.io.*`, `java.nio.file.*`,
+`java.net.*`, `java.lang.reflect.*`, `javax.crypto.*`, `sun.misc.*`, plus exact
+classes such as `java.lang.Runtime` and `android.os.Process`. The original
+manifest hashed files through `java.io.File` objects, so it logged
+`reflection access denied` and never committed. The updated manifest hashes
+files by path through `android.os.ProcessImpl.readFileAsBytes` +
+`java.security.MessageDigest` (SHA-256) + `miui.util.HashUtilsCompat.toHexString`
+and keeps using `miui.theme.ThemeFileUtils` and `android.system.Os` for the
+copy/rename — all outside the deny-list. Verification hashes changed from
+SHA-1 to SHA-256; applies and restores are fully compatible either way.
+
+It is not yet verified on every HyperOS 4 phone. Other devices need a compatible
+Xiaomi AOD renderer, and firmware updates can change this private interface.
 
 The app leaves the existing icons in place if staging or integrity checks fail.
 The ordinary Themes store apply path and its rights checks are not used by this

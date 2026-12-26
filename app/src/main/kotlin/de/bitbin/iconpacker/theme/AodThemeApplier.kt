@@ -16,7 +16,15 @@ import java.util.UUID
 import java.util.zip.ZipFile
 
 /**
- * HyperOS 4 fallback, verified on OS4.0.3.0.XPAMIXM / AOD 22455101.
+ * HyperOS 4 fallback, verified on OS4.0.3.0.XPAMIXM / AOD 22455101 and
+ * OS4.0.6.0.XPAMIXM / AOD 22461101.
+ * AOD 22461101 added a MAML reflection deny-list (ActionCommand.isReflectionClassDenied):
+ * java.io.*, java.nio.file.*, java.net.*, java.lang.reflect.*, javax.crypto.*, sun.misc.*
+ * plus exact classes such as java.lang.Runtime and android.os.Process. The generated
+ * manifest therefore never touches java.io.File; it hashes files by path through
+ * android.os.ProcessImpl + java.security.MessageDigest + miui.util.HashUtilsCompat,
+ * which are outside the deny-list. Copy/rename still use miui.theme.ThemeFileUtils
+ * and android.system.Os.
  * The AOD renderer runs the small, hash-guarded transaction when the screen turns off.
  * It restores the previous AOD settings itself, even if HyperIcons is killed on icon refresh.
  * No DRM timers, Themes data, wallpaper, or launcher data are modified.
@@ -87,7 +95,7 @@ object AodThemeApplier {
         try {
             val source = publish(context, folder, "icons.zip", next, state)
             publish(context, folder, "previous-icons.zip", current, state)
-            val manifest = manifest(id, source, IconArchive.sha1(current), IconArchive.sha1(next), state)
+            val manifest = manifest(id, source, IconArchive.sha256(current), IconArchive.sha256(next), state)
             val manifestPath = publish(context, folder + "content/", "manifest.xml", manifest.toByteArray(), state)
             // Image triggers execute even without a visible image; a 1-pixel drawable avoids renderer warnings.
             val png = android.util.Base64.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aA6sAAAAASUVORK5CYII=", 0)
@@ -204,16 +212,27 @@ object AodThemeApplier {
     private fun xml(value: String) = value.replace("&", "&amp;").replace("\"", "&quot;")
         .replace("<", "&lt;").replace(">", "&gt;")
 
-    private fun method(cls: String, name: String, params: String = "", types: String = "", result: String = "") =
-        "<MethodCommand class=\"$cls\" method=\"$name\" targetType=\"var\" target=\"static\" " +
+    private fun method(cls: String, name: String, params: String = "", types: String = "", result: String = "", target: String = "static") =
+        "<MethodCommand class=\"$cls\" method=\"$name\" targetType=\"var\" target=\"$target\" " +
             "params=\"${xml(params)}\" paramTypes=\"${xml(types)}\" " +
             (if (result.isEmpty()) "" else "return=\"$result\" returnType=\"string\" ") + "/>"
 
-    private fun file(variable: String, path: String) =
-        "<MethodCommand targetType=\"ctor\" class=\"java.io.File\" params=\"'${xml(path)}'\" " +
-            "paramTypes=\"java.lang.String\" return=\"$variable\" returnType=\"string\"/>"
-
-    private fun hash(variable: String, file: String) = method("miui.util.HashUtilsCompat", "getSHA1", "'$file'", "java.io.File", variable)
+    /**
+     * SHA-256 of the file at [path], stored in variable [variable] as lowercase hex.
+     * Avoids java.io.File entirely: AOD 22461101 denies MAML reflection into
+     * java.io.* (both as a target class and in paramTypes), which broke the old
+     * HashUtilsCompat.getSHA1(File) chain. Every class used here is outside the
+     * firmware deny-list.
+     */
+    private fun hash(variable: String, path: String): String {
+        val bytes = "${variable}_bytes"
+        val engine = "${variable}_md"
+        val digest = "${variable}_digest"
+        return method("android.os.ProcessImpl", "readFileAsBytes", "'$path'", "java.lang.String", bytes) +
+            method("java.security.MessageDigest", "getInstance", "'SHA-256'", "java.lang.String", engine) +
+            method("java.security.MessageDigest", "digest", "'$bytes'", "byte[]", digest, target = engine) +
+            method("miui.util.HashUtilsCompat", "toHexString", "'$digest'", "byte[]", variable)
+    }
     private fun condition(expression: String, commands: String) =
         "<IfCommand ifCondition=\"${xml(expression)}\"><Consequent>$commands</Consequent></IfCommand>"
 
@@ -222,11 +241,11 @@ object AodThemeApplier {
         val backup = "/data/system/theme_magic/hypericons-$id.backup"
         val apply = buildString {
             append(method("miui.theme.ThemeFileUtils", "copy", "'$ACTIVE','$backup'", "java.lang.String,java.lang.String"))
-            append(file("backupFile", backup)); append(hash("backupHash", "backupFile"))
+            append(hash("backupHash", backup))
             append(condition("eqs(@backupHash,'$before')", buildString {
                 append(method("miui.theme.ThemeFileUtils", "copy", "'$source','$stage'", "java.lang.String,java.lang.String"))
                 append(method("android.system.Os", "chmod", "'$stage',420", "java.lang.String,int"))
-                append(file("stagedFile", stage)); append(hash("stagedHash", "stagedFile"))
+                append(hash("stagedHash", stage))
                 append(condition("eqs(@stagedHash,'$after')", method("android.system.Os", "rename", "'$stage','$ACTIVE'", "java.lang.String,java.lang.String")))
             }))
         }
@@ -242,10 +261,10 @@ object AodThemeApplier {
         return """<?xml version="1.0" encoding="utf-8"?>
             <Aod frameRate="1" screenWidth="1080" version="1">
             <Image x="0" y="0" w="1" h="1" src="drawable.png"><Triggers><Trigger action="init">
-            ${file("activeFile", ACTIVE)}${hash("activeHash", "activeFile")}
+            ${hash("activeHash", ACTIVE)}
             ${condition("eqs(@activeHash,'$before')", apply)}
             $restoreSettings
-            ${hash("finalHash", "activeFile")}
+            ${hash("finalHash", ACTIVE)}
             ${condition("eqs(@finalHash,'$after')", method("android.content.res.MiuiConfiguration", "sendThemeConfigurationChangeMsg", "8", "long"))}
             </Trigger></Triggers></Image></Aod>
         """.trimIndent()

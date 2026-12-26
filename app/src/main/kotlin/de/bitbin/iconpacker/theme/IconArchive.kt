@@ -61,7 +61,6 @@ internal object IconArchive {
     }
 
     fun sha256(bytes: ByteArray): String = digest("SHA-256", bytes)
-    fun sha1(bytes: ByteArray): String = digest("SHA-1", bytes)
     private fun digest(algorithm: String, bytes: ByteArray) =
         MessageDigest.getInstance(algorithm).digest(bytes).joinToString("") { "%02x".format(it) }
 }
