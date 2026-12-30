@@ -1,7 +1,10 @@
 package de.bitbin.iconpacker.ui
 
 import android.graphics.BitmapFactory
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -28,6 +31,7 @@ import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Brush
 import androidx.compose.material.icons.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CenterAlignedTopAppBar
@@ -68,6 +72,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import de.bitbin.iconpacker.iconpack.ComponentKey
 import de.bitbin.iconpacker.picker.IconPickerContract
 import de.bitbin.iconpacker.picker.PickerResult
+import de.bitbin.iconpacker.theme.WallpaperTarget
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -106,6 +111,38 @@ fun AppListScreen(vm: MainViewModel = viewModel()) {
 
     var menuOpen by remember { mutableStateOf(false) }
 
+    // Wallpaper from a photo: system photo picker -> "where?" dialog -> WallpaperManager.
+    var pickedPhoto by remember { mutableStateOf<Uri?>(null) }
+    val photoLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia(),
+    ) { uri -> if (uri != null) pickedPhoto = uri }
+
+    pickedPhoto?.let { uri ->
+        AlertDialog(
+            onDismissRequest = { pickedPhoto = null },
+            title = { Text("Set wallpaper") },
+            text = {
+                Column {
+                    WallpaperTarget.entries.forEach { target ->
+                        TextButton(
+                            onClick = {
+                                pickedPhoto = null
+                                vm.setWallpaperFromPhoto(uri, target)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(target.label, modifier = Modifier.fillMaxWidth())
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { pickedPhoto = null }) { Text("Cancel") }
+            },
+        )
+    }
+
     Scaffold(
         topBar = {
             CenterAlignedTopAppBar(
@@ -132,6 +169,10 @@ fun AppListScreen(vm: MainViewModel = viewModel()) {
                             onClick = { menuOpen = false; vm.cancelApply() },
                         )
                         DropdownMenuItem(
+                            text = { Text("HyperOS super wallpapers") },
+                            onClick = { menuOpen = false; vm.openWallpaperPicker(ctx) },
+                        )
+                        DropdownMenuItem(
                             text = { Text("Export .mtz to Downloads") },
                             onClick = { menuOpen = false; vm.exportTheme() },
                         )
@@ -155,7 +196,11 @@ fun AppListScreen(vm: MainViewModel = viewModel()) {
                 ExtendedFloatingActionButton(
                     text = { Text("Wallpaper") },
                     icon = { Icon(Icons.Default.Wallpaper, contentDescription = null) },
-                    onClick = { vm.openWallpaperPicker(ctx) },
+                    onClick = {
+                        photoLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                        )
+                    },
                 )
                 ExtendedFloatingActionButton(
                     text = { Text(if (state.applying) "Preparing…" else if (state.pendingApply) "Ready" else "Apply") },
