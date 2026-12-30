@@ -91,14 +91,21 @@ If an apply has not completed within two minutes, reopening HyperIcons cancels
 it and reports the result.
 Skipped apps also keep their currently applied icons.
 
+If no custom icons are active (`/data/system/theme/icons` is missing, for example
+after a firmware update or after applying the default theme), the renderer installs
+the prepared archive directly, still guarded by the staged-hash check. There is no
+previous archive to back up in that case; to return to stock icons, apply the
+default theme in Themes.
+
 ### Compatibility
 
-This route has been verified on **Xiaomi 17 Ultra, Android 17** on two builds:
+This route has been verified on these devices and builds:
 
-| HyperOS Global | Themes | AOD | |
-| --- | --- | --- | --- |
-| `OS4.0.3.0.XPAMIXM` | `3.4.1.25-global` | `22455101` | original route |
-| `OS4.0.6.0.XPAMIXM` | `3.4.1.34-global` | `22461101` | updated route (see below) |
+| Device | HyperOS Global | Themes | AOD | |
+| --- | --- | --- | --- | --- |
+| Xiaomi 17 Ultra, Android 17 | `OS4.0.3.0.XPAMIXM` | `3.4.1.25-global` | `22455101` | original route |
+| Xiaomi 17 Ultra, Android 17 | `OS4.0.6.0.XPAMIXM` | `3.4.1.34-global` | `22461101` | updated route (see below) |
+| REDMI Note 15 Pro+ 5G, Android 17 | `OS4.0.9.0.XPREUXM` | `3.4.1.31-global` | `22458301` | updated route, from stock icons |
 
 AOD 22461101 added a reflection deny-list to Xiaomi's MAML engine
 (`ActionCommand.isReflectionClassDenied`): `java.io.*`, `java.nio.file.*`,
