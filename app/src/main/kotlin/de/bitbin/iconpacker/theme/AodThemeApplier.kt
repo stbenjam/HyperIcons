@@ -37,10 +37,22 @@ object AodThemeApplier {
     private const val PARAMS = "maml"
     private const val INSTRUCTIONS = "Ready. Turn the screen off for 5 seconds, then unlock to verify your icons."
 
+    /** Stands in for the hash of the active icon file when the phone has none yet. */
+    private const val ABSENT = "absent"
+
+    /**
+     * The active icon archive only exists while a theme with custom icons is applied.
+     * After a firmware update or after applying the default theme it is gone, and
+     * HyperOS just shows stock icons; that is still a usable starting point.
+     */
     fun available(context: Context): Boolean = Build.VERSION.SDK_INT >= 33 && runCatching {
         context.packageManager.getPackageInfo("com.miui.aod", 0)
-        File(ACTIVE).canRead()
+        val active = File(ACTIVE)
+        if (active.exists()) active.canRead() else active.parentFile?.isDirectory == true
     }.getOrDefault(false)
+
+    private fun activeBytes(): ByteArray? = File(ACTIVE).takeIf { it.exists() }?.readBytes()
+    private fun activeHash(): String = activeBytes()?.let(IconArchive::sha256) ?: ABSENT
 
     fun hasPending(context: Context): Boolean = pendingFile(context).exists()
     fun canRestore(context: Context): Boolean = lastBackup(context)?.isFile == true
@@ -55,7 +67,8 @@ object AodThemeApplier {
     }
 
     fun restore(context: Context): String {
-        val backup = requireNotNull(lastBackup(context)) { "No previous icons have been backed up yet" }
+        val backup = lastBackup(context)?.takeIf { it.isFile }
+            ?: return "No previous custom icons to restore. To go back to stock icons, apply the default theme in Themes."
         return prepareIcons(context, backup.readBytes(), merge = false)
     }
 
@@ -69,23 +82,28 @@ object AodThemeApplier {
         check(Settings.Secure.getInt(context.contentResolver, "doze_always_on", 0) == 1) {
             "Enable Always-on display in Settings before applying icons."
         }
-        val current = File(ACTIVE).readBytes()
-        IconArchive.entries(current)
+        // null = stock icons, no active archive yet (e.g. right after a firmware update).
+        val current = activeBytes()
+        current?.let { IconArchive.entries(it) }
         IconArchive.entries(icons)
-        val next = if (merge) IconArchive.merge(current, icons) else icons
-        if (next.contentEquals(current)) return "These icons are already applied."
+        val next = if (merge && current != null) IconArchive.merge(current, icons) else icons
+        if (current != null && next.contentEquals(current)) return "These icons are already applied."
+        val before = current?.let(IconArchive::sha256) ?: ABSENT
 
         val id = UUID.randomUUID().toString()
-        val backup = File(context.filesDir, "icon-backups/$id.zip")
-        backup.parentFile!!.mkdirs()
-        backup.writeBytes(current)
-        check(backup.readBytes().contentEquals(current)) { "Could not verify the icon backup" }
+        val backup = current?.let { bytes ->
+            File(context.filesDir, "icon-backups/$id.zip").also { file ->
+                file.parentFile!!.mkdirs()
+                file.writeBytes(bytes)
+                check(file.readBytes().contentEquals(bytes)) { "Could not verify the icon backup" }
+            }
+        }
         val state = JSONObject().apply {
             put("id", id)
             put("created", System.currentTimeMillis())
-            put("before", IconArchive.sha256(current))
+            put("before", before)
             put("after", IconArchive.sha256(next))
-            put("backup", backup.absolutePath)
+            put("backup", backup?.absolutePath ?: JSONObject.NULL)
             put("category", Settings.Secure.getString(context.contentResolver, CATEGORY) ?: JSONObject.NULL)
             put("params", Settings.Secure.getString(context.contentResolver, PARAMS) ?: JSONObject.NULL)
             put("uris", JSONArray())
@@ -94,8 +112,8 @@ object AodThemeApplier {
         // Record every public file before changing settings, so cancellation can clean it up.
         try {
             val source = publish(context, folder, "icons.zip", next, state)
-            publish(context, folder, "previous-icons.zip", current, state)
-            val manifest = manifest(id, source, IconArchive.sha256(current), IconArchive.sha256(next), state)
+            if (current != null) publish(context, folder, "previous-icons.zip", current, state)
+            val manifest = manifest(id, source, before, IconArchive.sha256(next), state)
             val manifestPath = publish(context, folder + "content/", "manifest.xml", manifest.toByteArray(), state)
             // Image triggers execute even without a visible image; a 1-pixel drawable avoids renderer warnings.
             val png = android.util.Base64.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aA6sAAAAASUVORK5CYII=", 0)
@@ -117,7 +135,9 @@ object AodThemeApplier {
                 pending.failWrite(stream)
                 throw error
             }
-            context.getSharedPreferences(PREFS, 0).edit().putString("lastBackup", backup.absolutePath).commit()
+            if (backup != null) {
+                context.getSharedPreferences(PREFS, 0).edit().putString("lastBackup", backup.absolutePath).commit()
+            }
             check(Settings.Secure.putString(context.contentResolver, PARAMS, parameters))
             check(Settings.Secure.putString(context.contentResolver, CATEGORY, "maml"))
         } catch (error: Exception) {
@@ -133,13 +153,16 @@ object AodThemeApplier {
         val file = pendingFile(context)
         if (!file.exists()) return null
         val state = JSONObject(file.readText())
-        val actual = IconArchive.sha256(File(ACTIVE).readBytes())
+        val actual = activeHash()
         if (actual == state.getString("after")) {
             restoreSettings(context, state)
-            context.getSharedPreferences(PREFS, 0).edit()
-                .putString("lastBackup", state.getString("backup")).commit()
+            val backup = state.nullable("backup")
+            if (backup != null) {
+                context.getSharedPreferences(PREFS, 0).edit().putString("lastBackup", backup).commit()
+            }
             cleanup(context, state)
-            return "Icons applied and verified. Previous icons are saved in the menu."
+            return if (backup != null) "Icons applied and verified. Previous icons are saved in the menu."
+            else "Icons applied and verified. To go back to stock icons, apply the default theme in Themes."
         }
         val stillArmed = Settings.Secure.getString(context.contentResolver, PARAMS) == state.optString("armedParams")
         if (actual == state.getString("before") && stillArmed &&
@@ -150,7 +173,8 @@ object AodThemeApplier {
             if (stillArmed) "Apply timed out; your previous icons are unchanged. Try again with Always-on display enabled."
             else "Could not verify the new icons; your previous icons are unchanged."
         } else {
-            "The active icons changed during apply. Your backup is saved at ${state.getString("backup")}."
+            state.nullable("backup")?.let { "The active icons changed during apply. Your backup is saved at $it." }
+                ?: "The active icons changed during apply, so HyperIcons stopped. Try applying again."
         }
     }
 
@@ -159,7 +183,7 @@ object AodThemeApplier {
         if (!file.exists()) return "No apply is waiting."
         val state = JSONObject(file.readText())
         // If the renderer already committed, reconcile it instead of claiming it was cancelled.
-        if (IconArchive.sha256(File(ACTIVE).readBytes()) == state.getString("after")) {
+        if (activeHash() == state.getString("after")) {
             return checkResult(context)!!
         }
         restoreSettings(context, state)
@@ -239,16 +263,23 @@ object AodThemeApplier {
     private fun manifest(id: String, source: String, before: String, after: String, state: JSONObject): String {
         val stage = "/data/system/theme_magic/hypericons-$id.stage"
         val backup = "/data/system/theme_magic/hypericons-$id.backup"
-        val apply = buildString {
+        // Copy the prepared archive next to the active one, and move it into place only if it arrived intact.
+        val install = buildString {
+            append(method("miui.theme.ThemeFileUtils", "copy", "'$source','$stage'", "java.lang.String,java.lang.String"))
+            append(method("android.system.Os", "chmod", "'$stage',420", "java.lang.String,int"))
+            append(hash("stagedHash", stage))
+            append(condition("eqs(@stagedHash,'$after')", method("android.system.Os", "rename", "'$stage','$ACTIVE'", "java.lang.String,java.lang.String")))
+        }
+        val apply = if (before == ABSENT) {
+            // Stock icons: there is no active file to back up or hash; just install.
+            install
+        } else buildString {
             append(method("miui.theme.ThemeFileUtils", "copy", "'$ACTIVE','$backup'", "java.lang.String,java.lang.String"))
             append(hash("backupHash", backup))
-            append(condition("eqs(@backupHash,'$before')", buildString {
-                append(method("miui.theme.ThemeFileUtils", "copy", "'$source','$stage'", "java.lang.String,java.lang.String"))
-                append(method("android.system.Os", "chmod", "'$stage',420", "java.lang.String,int"))
-                append(hash("stagedHash", stage))
-                append(condition("eqs(@stagedHash,'$after')", method("android.system.Os", "rename", "'$stage','$ACTIVE'", "java.lang.String,java.lang.String")))
-            }))
+            append(condition("eqs(@backupHash,'$before')", install))
         }
+        val guardedApply = if (before == ABSENT) apply
+        else hash("activeHash", ACTIVE) + condition("eqs(@activeHash,'$before')", apply)
         val restoreSettings = buildString {
             append("<FieldCommand targetType=\"var\" target=\"__objContext\" field=\"mContext\" method=\"get\" return=\"ctx\" returnType=\"string\"/>")
             append("<MethodCommand targetType=\"var\" target=\"ctx\" method=\"getContentResolver\" return=\"resolver\" returnType=\"string\"/>")
@@ -261,8 +292,7 @@ object AodThemeApplier {
         return """<?xml version="1.0" encoding="utf-8"?>
             <Aod frameRate="1" screenWidth="1080" version="1">
             <Image x="0" y="0" w="1" h="1" src="drawable.png"><Triggers><Trigger action="init">
-            ${hash("activeHash", ACTIVE)}
-            ${condition("eqs(@activeHash,'$before')", apply)}
+            $guardedApply
             $restoreSettings
             ${hash("finalHash", ACTIVE)}
             ${condition("eqs(@finalHash,'$after')", method("android.content.res.MiuiConfiguration", "sendThemeConfigurationChangeMsg", "8", "long"))}
