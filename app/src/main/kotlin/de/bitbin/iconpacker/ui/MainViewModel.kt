@@ -21,6 +21,8 @@ import de.bitbin.iconpacker.theme.ApplyResult
 import de.bitbin.iconpacker.theme.AodThemeApplier
 import de.bitbin.iconpacker.theme.ThemeApplier
 import de.bitbin.iconpacker.theme.WallpaperLauncher
+import de.bitbin.iconpacker.theme.WallpaperSetter
+import de.bitbin.iconpacker.theme.WallpaperTarget
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -141,6 +143,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun openWallpaperPicker(launchContext: android.content.Context) {
         WallpaperLauncher.open(launchContext)
+    }
+
+    fun setWallpaperFromPhoto(uri: android.net.Uri, target: WallpaperTarget) {
+        viewModelScope.launch {
+            _state.value = _state.value.copy(statusMessage = "Setting wallpaper…")
+            val result = withContext(Dispatchers.IO) {
+                WallpaperSetter.set(getApplication(), uri, target)
+            }
+            _state.value = _state.value.copy(
+                statusMessage = result.fold(
+                    onSuccess = { "Wallpaper set (${target.label.lowercase()})." },
+                    onFailure = { "Could not set wallpaper: ${it.message ?: it.javaClass.simpleName}" },
+                ),
+            )
+        }
     }
 
     fun selectPack(packageName: String) {

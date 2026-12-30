@@ -21,9 +21,11 @@ setup and briefly turning the screen off after tapping **Apply**.
    per-package fallback so Quick Share / Print / Xiaomi Share resolve). Older
    Themes builds use `ApplyThemeForScreenshot`. When that entry point is absent,
    supported HyperOS builds can apply through the always-on-display renderer.
-6. **Wallpaper** FAB deep-links to HyperOS's super wallpaper list
-   (`theme://zhuti.xiaomi.com/superwallpaperlist`) so you can pick Saturn /
-   Faraway Rings / etc. right after applying.
+6. **Wallpaper** FAB opens the system photo picker. The chosen photo is
+   center-cropped to the screen and set as the home screen, lock screen, or
+   both wallpaper. **Menu → HyperOS super wallpapers** still deep-links to the
+   super wallpaper list (`theme://zhuti.xiaomi.com/superwallpaperlist`) so you
+   can pick Saturn / Faraway Rings / etc. on devices that ship them.
 
 ## Build
 
@@ -129,5 +131,7 @@ entries remained unchanged during the isolated test.
 - A handful of share-sheet targets declare their own `android:icon` and bypass
   MIUI's theme hook — those stay unthemed regardless of `.mtz` content.
 - No preview thumbnails in the `.mtz`. Theme manager will show a blank tile.
-- The per-wallpaper detail activity is non-exported, so the Wallpaper FAB lands
-  on the list — one more tap to pick a specific super wallpaper.
+- The per-wallpaper detail activity is non-exported, so the super wallpapers
+  menu entry lands on the list — one more tap to pick a specific super wallpaper.
+  The list only shows super wallpapers installed on the device, so it is empty on
+  builds that do not ship any.
